@@ -39,7 +39,7 @@ public abstract class MixinPointOfInterestStorage extends SerializingRegionBased
     public CompletableFuture<Void> preloadChunksAtAsync(ServerWorld world, BlockPos pos, int radius) {
         if (!world.getServer().isOnThread()) {
             return CompletableFuture
-                    .supplyAsync(() -> preloadChunksAtAsync(world, pos, radius), world.getServer())
+                    .supplyAsync(() -> preloadChunksAtAsync(world, pos, radius), AsyncChunkLoadUtil.queueTo(world.getServer()))
                     .thenCompose(Function.identity());
         }
         final CompletableFuture[] futures = ChunkSectionPos.stream(new ChunkPos(pos), Math.floorDiv(radius, 16), this.world.getBottomSectionCoord(), this.world.getTopSectionCoord())
@@ -49,7 +49,7 @@ public abstract class MixinPointOfInterestStorage extends SerializingRegionBased
                 .filter(chunkPos -> !this.preloadedChunks.contains(chunkPos.toLong()))
                 .map(chunkPos ->
                         AsyncChunkLoadUtil.scheduleChunkLoadToStatus(world, chunkPos, ChunkStatus.EMPTY)
-                                .whenCompleteAsync((either, unused1) -> either.ifLeft(chunk -> this.preloadedChunks.add(chunk.getPos().toLong())), world.getServer())
+                                .whenCompleteAsync((either, unused1) -> either.ifLeft(chunk -> this.preloadedChunks.add(chunk.getPos().toLong())), AsyncChunkLoadUtil.queueTo(world.getServer()))
                 )
                 .toArray(CompletableFuture[]::new);
         return CompletableFuture.allOf(futures);

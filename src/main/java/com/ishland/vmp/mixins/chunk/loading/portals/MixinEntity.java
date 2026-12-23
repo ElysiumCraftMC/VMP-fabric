@@ -155,13 +155,13 @@ public abstract class MixinEntity implements IEntityPortalInterface {
                                                         final BlockPos blockPos = new BlockPos(target.position);
                                                         destination.getChunkManager().addTicket(ChunkTicketType.PORTAL, new ChunkPos(blockPos), 3, blockPos); // for vanilla behavior and faster teleports
                                                         return target;
-                                                    }, destination.getServer());
+                                                    }, AsyncChunkLoadUtil.queueTo(destination.getServer()));
                                         } else {
                                             return CompletableFuture.completedFuture(null);
                                         }
-                                    }, destination.getServer())
+                                    }, AsyncChunkLoadUtil.queueTo(destination.getServer()))
                                     .whenCompleteAsync((target, throwable) -> {
-                                        if (currentLocateIndex != vmp$locateIndex) return;
+                                        if (currentLocateIndex != vmp$locateIndex || destination.getServer().isStopped()) return;
                                         if (throwable != null) {
                                             LOGGER.error("Error occurred for entity {} while locating portal", this, throwable);
                                             if (Config.SHOW_ASYNC_LOADING_MESSAGES && (Object) this instanceof ServerPlayerEntity player) {
@@ -183,7 +183,7 @@ public abstract class MixinEntity implements IEntityPortalInterface {
                                                 }
                                             }
                                         }
-                                    }, destination.getServer())
+                                    }, AsyncChunkLoadUtil.queueTo(destination.getServer()))
                                     .toCompletableFuture();
                 }
             } else {
@@ -267,9 +267,9 @@ public abstract class MixinEntity implements IEntityPortalInterface {
                                                     return AsyncChunkLoadUtil.scheduleChunkLoad(destination, new ChunkPos(rect.lowerLeft))
                                                             .thenApplyAsync(unused1 -> AreaHelper.getNetherTeleportTarget(
                                                                             destination, rect, axis, vec3d, this.getDimensions(this.getPose()), this.getVelocity(), this.getYaw(), this.getPitch()),
-                                                                    destination.getServer());
-                                                }, destination.getServer()))
-                                .orElse(CompletableFuture.completedFuture(null)), destination.getServer());
+                                                                    AsyncChunkLoadUtil.queueTo(destination.getServer()));
+                                                }, AsyncChunkLoadUtil.queueTo(destination.getServer())))
+                                .orElse(CompletableFuture.completedFuture(null)), AsyncChunkLoadUtil.queueTo(destination.getServer()));
             }
         } else {
             BlockPos blockPos;
@@ -306,7 +306,7 @@ public abstract class MixinEntity implements IEntityPortalInterface {
                                             unloaded -> {
                                                 throw new IllegalStateException();
                                             }
-                                    ), destination.getServer())
+                                    ), AsyncChunkLoadUtil.queueTo(destination.getServer()))
                             )
                             .take(1)
                             .thenComposeAsync(poi -> {
@@ -318,11 +318,11 @@ public abstract class MixinEntity implements IEntityPortalInterface {
                                             return BlockLocating.getLargestRectangle(
                                                     blockPos, blockState.get(Properties.HORIZONTAL_AXIS), 21, Direction.Axis.Y, 21, posx -> destination.getBlockState(posx) == blockState
                                             );
-                                        }, destination.getServer());
-                            }, destination.getServer())
+                                        }, AsyncChunkLoadUtil.queueTo(destination.getServer()));
+                            }, AsyncChunkLoadUtil.queueTo(destination.getServer()))
                             .collect(Collectors.toCollection(() -> new ReferenceArrayList<>(1)))
                             .thenApply(list -> list.isEmpty() ? Optional.empty() : Optional.of(list.get(0)));
-                }, destination.getServer());
+                }, AsyncChunkLoadUtil.queueTo(destination.getServer()));
     }
 
 }

@@ -36,10 +36,14 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
@@ -104,13 +108,13 @@ public abstract class MixinSpreadPlayersCommand {
                         source.sendError(Texts.toText(ex.getRawMessage()));
                     }));
                 } catch (Throwable t) {
-                    source.getServer().execute(() -> {
+                    AsyncChunkLoadUtil.queueTo(source.getServer()).execute(() -> {
                         source.sendError(Text.literal("An error occurred while spreading players, check console for details"));
                         t.printStackTrace();
                     });
                 }
                 double h = vmp$getMinDistance(players, serverWorld, piles, maxY, respectTeams);
-                source.getServer().execute(() -> {
+                AsyncChunkLoadUtil.queueTo(source.getServer()).execute(() -> {
                     source.sendFeedback(
                             Text.translatable(
                                     "commands.spreadplayers.success." + (respectTeams ? "teams" : "entities"), piles.length, center.x, center.y, String.format(Locale.ROOT, "%.2f", h)
@@ -120,6 +124,22 @@ public abstract class MixinSpreadPlayersCommand {
                 });
             });
             cir.setReturnValue(piles.length);
+        }
+    }
+
+    // tasks queued to a stopped server never run
+    @Unique
+    private static void vmp$join(MinecraftServer server, List<CompletableFuture<Void>> futures) {
+        final CompletableFuture<Void> all = CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new));
+        while (true) {
+            try {
+                all.get(1, TimeUnit.SECONDS);
+                return;
+            } catch (TimeoutException e) {
+                if (server.isStopped()) throw new CancellationException("Server stopped");
+            } catch (InterruptedException | ExecutionException e) {
+                throw new CompletionException(e);
+            }
         }
     }
 
@@ -188,20 +208,20 @@ public abstract class MixinSpreadPlayersCommand {
                 for (SpreadPlayersCommand.Pile pile2 : piles) {
                     ChunkPos pos = new ChunkPos(new BlockPos(((ISpreadPlayersCommandPile) pile2).getX(), 0.0, ((ISpreadPlayersCommandPile) pile2).getZ()));
                     final CompletableFuture<Void> future =
-                            CompletableFuture.supplyAsync(() -> AsyncChunkLoadUtil.scheduleChunkLoad(world, pos), world.getServer())
+                            CompletableFuture.supplyAsync(() -> AsyncChunkLoadUtil.scheduleChunkLoad(world, pos), AsyncChunkLoadUtil.queueTo(world.getServer()))
                                     .thenCompose(Function.identity())
                                     .whenCompleteAsync((unused, throwable) -> {
                                         if (!pile2.isSafe(world, maxY)) {
                                             pile2.setPileLocation(random, minX, minZ, maxX, maxZ);
                                             result.set(true);
                                         }
-                                    }, world.getServer())
+                                    }, AsyncChunkLoadUtil.queueTo(world.getServer()))
                                     .exceptionally(throwable -> null)
                                     .thenRun(() -> {
                                     });
                     futures.add(future);
                 }
-                CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).join();
+                vmp$join(world.getServer(), futures);
                 bl = result.get();
             }
         }
@@ -245,11 +265,11 @@ public abstract class MixinSpreadPlayersCommand {
 
             ChunkPos pos = new ChunkPos(new BlockPos(((ISpreadPlayersCommandPile) pile).getX(), 0.0, ((ISpreadPlayersCommandPile) pile).getZ()));
             final CompletableFuture<Void> future =
-                    CompletableFuture.supplyAsync(() -> AsyncChunkLoadUtil.scheduleChunkLoad(world, pos), world.getServer())
+                    CompletableFuture.supplyAsync(() -> AsyncChunkLoadUtil.scheduleChunkLoad(world, pos), AsyncChunkLoadUtil.queueTo(world.getServer()))
                             .thenCompose(Function.identity())
                             .whenCompleteAsync((unused, throwable) -> {
                                 entity.teleport(Math.floor(((ISpreadPlayersCommandPile) pile).getX()) + 0.5, pile.getY(world, maxY), Math.floor(((ISpreadPlayersCommandPile) pile).getZ()) + 0.5);
-                            }, world.getServer())
+                            }, AsyncChunkLoadUtil.queueTo(world.getServer()))
                             .exceptionally(throwable -> null)
                             .thenRun(() -> {
                             });
@@ -267,7 +287,7 @@ public abstract class MixinSpreadPlayersCommand {
             d += e;
         }
 
-        CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).join();
+        vmp$join(world.getServer(), futures);
 
         return entities.size() < 2 ? 0.0 : d / (double) entities.size();
     }

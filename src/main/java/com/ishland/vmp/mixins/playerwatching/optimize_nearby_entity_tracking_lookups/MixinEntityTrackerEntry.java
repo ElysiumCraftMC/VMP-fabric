@@ -18,8 +18,6 @@ public abstract class MixinEntityTrackerEntry implements EntityTrackerEntryExten
 
     @Shadow public abstract void tick();
 
-    @Shadow protected abstract void syncEntityData();
-
     @Shadow @Final private Entity entity;
 
     @Shadow private int updatesWithoutVehicle;
@@ -30,13 +28,5 @@ public abstract class MixinEntityTrackerEntry implements EntityTrackerEntryExten
         this.updatesWithoutVehicle = 1 << 16;
         this.entity.velocityDirty = true;
         this.tick();
-    }
-
-    @Override
-    public void vmp$syncEntityData() {
-        trackingTick ++;
-        if (this.trackingTick % this.tickInterval == 0) { // [VanillaCopy]
-            this.syncEntityData();
-        }
     }
 }

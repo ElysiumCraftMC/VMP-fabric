@@ -9,7 +9,6 @@ import com.ishland.vmp.mixins.access.IThreadedAnvilChunkStorage;
 import io.papermc.paper.util.MCUtil;
 import it.unimi.dsi.fastutil.longs.Long2ObjectFunction;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -22,6 +21,8 @@ import org.apache.commons.lang3.mutable.MutableObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
@@ -37,7 +38,7 @@ public class PlayerChunkSendingSystem {
     private final AreaMap<ServerPlayerEntity> areaMap = new AreaMap<>(
             (player, x, z) -> {
                 final PlayerState state = players.computeIfAbsent(player, PlayerState::new);
-                state.sendQueue.add(new ChunkPos(x, z));
+                state.queueChunk(new ChunkPos(x, z));
             },
             (player, x, z) -> {
                 final PlayerState state = players.get(player);
@@ -77,12 +78,13 @@ public class PlayerChunkSendingSystem {
         cache.trim(64);
     }
 
-    public void onChunkLoaded(long pos) {
-        for (Object _player : this.areaMap.getObjectsInRangeArray(pos)) {
-            if (_player instanceof ServerPlayerEntity player) {
-                final PlayerState state = this.players.get(player);
-                state.sendQueue.add(new ChunkPos(pos));
-            }
+    /**
+     * Called once for every player watching the chunk.
+     */
+    public void onChunkLoaded(ServerPlayerEntity player, long pos) {
+        // watchers are determined by the server view distance, which may be larger than what this player gets sent
+        if (this.areaMap.getObjectsInRange(pos).contains(player)) {
+            this.players.get(player).queueChunk(new ChunkPos(pos));
         }
     }
 
@@ -121,7 +123,7 @@ public class PlayerChunkSendingSystem {
     }
 
     private int getActualWatchDistance(ServerPlayerEntity player) {
-        return (player instanceof PlayerClientVDTracking tracking && tracking.getClientViewDistance() != -1)
+        return player instanceof PlayerClientVDTracking tracking
                 ? Math.min(tracking.getClientViewDistance() + 1, this.watchDistance)
                 : this.watchDistance;
     }
@@ -140,7 +142,7 @@ public class PlayerChunkSendingSystem {
         private final ObjectArrayList<ChunkPos> tmp = new ObjectArrayList<>();
 
         private final PriorityBlockingQueue<ChunkPos> sendQueue = new PriorityBlockingQueue<>(441, this::compare);
-        private final LongOpenHashSet sentChunks = new LongOpenHashSet();
+        private final Set<ChunkPos> queuedChunks = ConcurrentHashMap.newKeySet(); // same content as sendQueue
         //        private final Semaphore semaphore = new Semaphore(MAX_CONCURRENT_SENDS);
         private final RateLimiter rateLimiter =
                 Config.TARGET_CHUNK_SEND_RATE > 0 ?
@@ -164,18 +166,23 @@ public class PlayerChunkSendingSystem {
             ChunkPos pos;
             while ((pos = sendQueue.peek()) != null) {
                 if (rateLimiter == null || rateLimiter.tryAcquire()) {
+                    sendQueue.remove(pos);
+                    queuedChunks.remove(pos); // before sending, so that a chunk becoming ready meanwhile gets queued again
                     sendChunk(this.player, pos, cachedPackets.computeIfAbsent(pos.toLong(), allocFunction));
-                    sendQueue.poll();
                 } else {
                     break;
                 }
             }
         }
 
+        public void queueChunk(ChunkPos pos) {
+            if (queuedChunks.add(pos)) sendQueue.add(pos);
+        }
+
         public void unloadChunk(int x, int z) {
-            final long coordinateKey = MCUtil.getCoordinateKey(x, z);
             final ChunkPos pos = new ChunkPos(x, z);
             sendQueue.remove(pos);
+            queuedChunks.remove(pos);
             PlayerChunkSendingSystem.this.unloadChunk(this.player, pos);
         }
 

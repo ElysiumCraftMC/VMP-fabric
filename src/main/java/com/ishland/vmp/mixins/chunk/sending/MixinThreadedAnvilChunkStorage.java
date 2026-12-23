@@ -24,7 +24,7 @@ public class MixinThreadedAnvilChunkStorage {
     @Overwrite
     private void method_17243(MutableObject<ChunkDataS2CPacket> mutableObject, WorldChunk worldChunk, ServerPlayerEntity player) {
         if (this.playerChunkWatchingManager instanceof AreaPlayerChunkWatchingManager manager) {
-            manager.onChunkLoaded(worldChunk.getPos().toLong());
+            manager.onChunkLoaded(player, worldChunk.getPos().toLong());
         } else {
             throw new IllegalArgumentException("Not an instance of AreaPlayerChunkWatchingManager");
         }

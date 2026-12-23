@@ -66,8 +66,8 @@ public class AreaPlayerChunkWatchingManager extends PlayerChunkWatchingManager {
         if (this.playerChunkSendingSystem != null) this.playerChunkSendingSystem.tick();
     }
 
-    public void onChunkLoaded(long pos) {
-        if (this.playerChunkSendingSystem != null) this.playerChunkSendingSystem.onChunkLoaded(pos);
+    public void onChunkLoaded(ServerPlayerEntity player, long pos) {
+        if (this.playerChunkSendingSystem != null) this.playerChunkSendingSystem.onChunkLoaded(player, pos);
     }
 
     public void setWatchDistance(int watchDistance) {
