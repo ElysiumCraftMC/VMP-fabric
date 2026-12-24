@@ -18,6 +18,7 @@
     "access.IThreadedAnvilChunkStorage",
     "access.IThreadedAnvilChunkStorageEntityTracker",
     "carpet.MixinEntityPlayerMPFake",
+    "chunk.c2me_entity_flush_compat.MixinEntityChunkDataAccess",
     "chunk.iteration.MixinServerChunkManager",
     "chunk.iteration.MixinThreadedAnvilChunkStorage",
     "chunk.loading.MixinPointOfInterestStorage",
