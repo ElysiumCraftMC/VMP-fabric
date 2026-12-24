@@ -45,6 +45,14 @@ public abstract class MixinClientConnection {
     @Unique
     private EventLoopGroup pendingReregistration = null;
 
+    @Unique
+    private boolean vmp$inPlayState = false;
+
+    // PLAY is the last state of a connection, so once it has arrived in the event loop for it, there are no more
+    // switches to wait for and packets can skip the lock. Only written while holding the lock.
+    @Unique
+    private volatile boolean vmp$settled = false;
+
     // Tasks submitted to the old and the new event loop have no defined order between them,
     // so everything that comes from other threads during the switch has to wait for its end.
     @Unique
@@ -53,21 +61,27 @@ public abstract class MixinClientConnection {
     @Redirect(method = "setState", at = @At(value = "INVOKE", target = "Lio/netty/channel/ChannelConfig;setAutoRead(Z)Lio/netty/channel/ChannelConfig;"))
     private ChannelConfig onSetState(ChannelConfig instance, boolean b, NetworkState state) {
         // only servers need to defend against DoS attacks
-        if (this.side == NetworkSide.SERVERBOUND && this.channel.config() == instance) {
-            final EventLoopGroup group = VMPEventLoops.getEventLoopGroup(this.channel, state);
-            if (group != null) {
-                reregister(group);
-                return instance;
-            } else {
-                return instance.setAutoRead(b);
-            }
-        } else {
-            return instance.setAutoRead(b);
+        final EventLoopGroup group = this.side == NetworkSide.SERVERBOUND && this.channel.config() == instance
+                ? VMPEventLoops.getEventLoopGroup(this.channel, state) : null;
+        synchronized (this.vmp$reregistrationLock) {
+            this.vmp$inPlayState = state == NetworkState.PLAY;
+            if (group != null) reregister(group);
+            this.vmp$updateSettled();
         }
+        return group != null ? instance : instance.setAutoRead(b); // may handle packets, don't hold the lock
+    }
+
+    @Unique
+    private void vmp$updateSettled() {
+        this.vmp$settled = this.vmp$inPlayState && !this.isReregistering;
     }
 
     @Redirect(method = {"send(Lnet/minecraft/network/Packet;Lnet/minecraft/network/PacketCallbacks;)V", "sendQueuedPackets"}, at = @At(value = "INVOKE", target = "Lnet/minecraft/network/ClientConnection;sendImmediately(Lnet/minecraft/network/Packet;Lnet/minecraft/network/PacketCallbacks;)V"), require = 2)
     private void sendInOrder(ClientConnection instance, Packet<?> packet, @Nullable PacketCallbacks callbacks) {
+        if (this.vmp$settled) {
+            this.sendImmediately(packet, callbacks);
+            return;
+        }
         synchronized (this.vmp$reregistrationLock) {
             if (!this.channel.eventLoop().inEventLoop() || !this.channel.isRegistered()) {
                 if (this.isReregistering) {
@@ -122,6 +136,7 @@ public abstract class MixinClientConnection {
             this.channel.config().setAutoRead(false);
             isReregistering = true;
             currentGroup = group;
+            this.vmp$updateSettled();
 //            System.out.println("Deregistering " + this.channel);
             this.channel.deregister().addListener(future -> {
                 if (future.isSuccess()) {
@@ -152,6 +167,7 @@ public abstract class MixinClientConnection {
                             this.channel.eventLoop().execute(task);
                         }
                     }
+                    this.vmp$updateSettled(); // after the held tasks, so that nothing overtakes them
                 }
             });
         }
