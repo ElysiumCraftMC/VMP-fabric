@@ -2,9 +2,7 @@ package com.ishland.vmp.mixins.playerwatching.optimize_nearby_entity_tracking_lo
 
 import com.ishland.vmp.common.playerwatching.EntityTrackerEntryExtension;
 import com.ishland.vmp.common.playerwatching.EntityTrackerExtension;
-import com.ishland.vmp.mixins.access.IEntityTrackerEntry;
 import net.minecraft.entity.Entity;
-import net.minecraft.network.packet.s2c.play.EntityVelocityUpdateS2CPacket;
 import net.minecraft.server.network.EntityTrackerEntry;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.EntityTrackingListener;
@@ -20,7 +18,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-import java.util.List;
 import java.util.Set;
 
 @Mixin(ThreadedAnvilChunkStorage.EntityTracker.class)
@@ -32,6 +29,7 @@ public abstract class MixinThreadedAnvilChunkStorageEntityTracker implements Ent
     @Shadow public abstract void updateTrackedStatus(ServerPlayerEntity player);
 
     @Shadow @Final private EntityTrackerEntry entry;
+    @Shadow private ChunkSectionPos trackedSection;
     @Unique
     private double prevX = Double.NaN;
 
@@ -53,6 +51,7 @@ public abstract class MixinThreadedAnvilChunkStorageEntityTracker implements Ent
         this.prevX = pos.x;
         this.prevY = pos.y;
         this.prevZ = pos.z;
+        this.trackedSection = ChunkSectionPos.from(this.entity);
     }
 
     @Override
@@ -76,25 +75,8 @@ public abstract class MixinThreadedAnvilChunkStorageEntityTracker implements Ent
 
     @Override
     public void tryTick() {
-        if (!this.listeners.isEmpty()) {
-            this.entry.tick();
-        } else {
-            final List<Entity> currentPassegers = this.entity.getPassengerList();
-            if (!((IEntityTrackerEntry) this.entry).getLastPassengers().equals(currentPassegers)) {
-                ((IEntityTrackerEntry) this.entry).setLastPassengers(currentPassegers);
-            }
-
-            if (this.entity instanceof ServerPlayerEntity player) {
-                // for some reasons mojang decides to sync entity data here, so we need to do it manually
-
-                if (this.entity.velocityModified) {
-                    player.networkHandler.sendPacket(new EntityVelocityUpdateS2CPacket(this.entity));
-                    this.entity.velocityModified = false;
-                }
-
-                ((EntityTrackerEntryExtension) this.entry).vmp$syncEntityData();
-            }
-        }
+        this.trackedSection = ChunkSectionPos.from(this.entity);
+        this.entry.tick();
     }
 
     @Inject(method = "updateTrackedStatus(Lnet/minecraft/server/network/ServerPlayerEntity;)V", at = @At(value = "INVOKE", target = "Ljava/util/Set;add(Ljava/lang/Object;)Z", shift = At.Shift.BEFORE))

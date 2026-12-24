@@ -4,6 +4,4 @@ public interface EntityTrackerEntryExtension {
 
     public void vmp$tickAlways();
 
-    public void vmp$syncEntityData();
-
 }

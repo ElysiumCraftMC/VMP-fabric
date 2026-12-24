@@ -25,7 +25,7 @@ For the best performance it is recommended to use VMP along with [Lithium](https
 - Optimizes entity iteration for collisions
 - Optimizes ticket propagator using MCUtil from the Paper project (patch licensed under MIT)
 - Makes initial chunk loading async on player login
-- Makes several commands run async **only when issued by a player**
+- Optionally makes several commands run async **only when issued by a player** (disabled by default)
 
 **Client-side game logic performance improvements:**  
 - Makes time source to use built-in Java time source instead of GLFW via JNI calls

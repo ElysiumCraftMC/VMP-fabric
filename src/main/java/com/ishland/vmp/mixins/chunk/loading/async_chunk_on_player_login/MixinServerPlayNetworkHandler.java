@@ -1,7 +1,6 @@
 package com.ishland.vmp.mixins.chunk.loading.async_chunk_on_player_login;
 
 import com.ishland.vmp.common.chunk.loading.async_chunks_on_player_login.AsyncChunkLoadUtil;
-import com.ishland.vmp.common.chunk.loading.async_chunks_on_player_login.IAsyncChunkPlayer;
 import com.ishland.vmp.common.config.Config;
 import net.minecraft.network.ClientConnection;
 import net.minecraft.network.packet.c2s.play.ClientStatusC2SPacket;
@@ -20,7 +19,6 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(ServerPlayNetworkHandler.class)
@@ -35,13 +33,6 @@ public abstract class MixinServerPlayNetworkHandler {
     @Shadow @Final private static Logger LOGGER;
 
     @Shadow @Final public ClientConnection connection;
-
-    @Redirect(method = "tick", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/network/ServerPlayerEntity;updatePositionAndAngles(DDDFF)V"))
-    private void suppressUpdatePositionDuringChunkLoad(ServerPlayerEntity instance, double x, double y, double z, float yaw, float pitch) {
-        if (((IAsyncChunkPlayer) instance).isChunkLoadCompleted()) {
-            instance.updatePositionAndAngles(x, y, z, yaw, pitch);
-        }
-    }
 
     @Unique
     private boolean isPerformingRespawn = false;

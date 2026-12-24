@@ -5,6 +5,8 @@ import com.ibm.asyncutil.locks.FairAsyncSemaphore;
 import com.ishland.vmp.mixins.access.IServerChunkManager;
 import com.ishland.vmp.mixins.access.IThreadedAnvilChunkStorage;
 import com.mojang.datafixers.util.Either;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.ServerTask;
 import net.minecraft.server.world.ChunkHolder;
 import net.minecraft.server.world.ChunkTicketManager;
 import net.minecraft.server.world.ChunkTicketType;
@@ -15,14 +17,33 @@ import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.ChunkStatus;
 
+import java.util.Collections;
+import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.function.Function;
 
 public class AsyncChunkLoadUtil {
 
     private static final ChunkTicketType<Unit> ASYNC_CHUNK_LOAD = ChunkTicketType.create("vmp_async_chunk_load", (unit, unit2) -> 0);
 
-    private static final AsyncSemaphore SEMAPHORE = new FairAsyncSemaphore(6);
+    // Per server, because permits of loads that are pending while a singleplayer world closes may never be released.
+    private static final Map<MinecraftServer, AsyncSemaphore> SEMAPHORES = Collections.synchronizedMap(new WeakHashMap<>());
+
+    static AsyncSemaphore getSemaphore(MinecraftServer server) {
+        return SEMAPHORES.computeIfAbsent(server, unused -> new FairAsyncSemaphore(12));
+    }
+
+    /**
+     * Always queues tasks to the server thread. {@link MinecraftServer#execute(Runnable)} runs them right away
+     * when called from the server thread, possibly in the middle of a ticket update, and on whichever thread
+     * it is called from once the server has stopped, which races with the world being unloaded.
+     */
+    public static Executor queueTo(MinecraftServer server) {
+        return runnable -> server.send(new ServerTask(0, runnable));
+    }
 
     public static CompletableFuture<Either<Chunk, ChunkHolder.Unloaded>> scheduleChunkLoad(ServerWorld world, ChunkPos pos) {
         return scheduleChunkLoadWithRadius(world, pos, 3);
@@ -40,9 +61,14 @@ public class AsyncChunkLoadUtil {
         final ServerChunkManager chunkManager = world.getChunkManager();
         final ChunkTicketManager ticketManager = ((IServerChunkManager) chunkManager).getTicketManager();
 
-        final CompletableFuture<Either<Chunk, ChunkHolder.Unloaded>> future = SEMAPHORE.acquire()
+        final AsyncSemaphore semaphore = getSemaphore(world.getServer());
+
+        final CompletableFuture<Either<Chunk, ChunkHolder.Unloaded>> future = semaphore.acquire()
                 .toCompletableFuture()
                 .thenComposeAsync(unused -> {
+                    if (world.getServer().isStopped()) { // loading chunks that are being unloaded breaks saving them
+                        throw new CancellationException("Server stopped");
+                    }
                     ticketManager.addTicketWithLevel(ASYNC_CHUNK_LOAD, pos, level, Unit.INSTANCE);
                     ((IServerChunkManager) chunkManager).invokeTick();
                     final ChunkHolder chunkHolder = ((IThreadedAnvilChunkStorage) chunkManager.threadedAnvilChunkStorage).invokeGetCurrentChunkHolder(pos.toLong());
@@ -56,12 +82,12 @@ public class AsyncChunkLoadUtil {
                         case TICKING -> chunkHolder.getTickingFuture().thenApply(either -> either.mapLeft(Function.identity()));
                         case ENTITY_TICKING -> chunkHolder.getEntityTickingFuture().thenApply(either -> either.mapLeft(Function.identity()));
                     };
-                }, world.getServer());
+                }, queueTo(world.getServer()));
+        future.whenComplete((unused, throwable) -> semaphore.release());
         future.whenCompleteAsync((unused, throwable) -> {
-            SEMAPHORE.release();
-            if (throwable != null) throwable.printStackTrace();
+            if (throwable != null && !world.getServer().isStopped()) throwable.printStackTrace();
             ticketManager.removeTicketWithLevel(ASYNC_CHUNK_LOAD, pos, level, Unit.INSTANCE);
-        }, world.getServer());
+        }, queueTo(world.getServer()));
         return future;
     }
 

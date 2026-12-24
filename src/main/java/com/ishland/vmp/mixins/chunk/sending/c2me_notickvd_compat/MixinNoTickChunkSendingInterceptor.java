@@ -22,7 +22,7 @@ public class MixinNoTickChunkSendingInterceptor {
         if (cir.getReturnValueZ()) {
             final PlayerChunkWatchingManager playerChunkWatchingManager = ((IThreadedAnvilChunkStorage) player.getWorld().getChunkManager().threadedAnvilChunkStorage).getPlayerChunkWatchingManager();
             if (playerChunkWatchingManager instanceof AreaPlayerChunkWatchingManager manager && PlayerChunkSendingSystem.ENABLED) {
-                manager.onChunkLoaded(pos);
+                manager.onChunkLoaded(player, pos);
                 cir.setReturnValue(false);
             }
         }

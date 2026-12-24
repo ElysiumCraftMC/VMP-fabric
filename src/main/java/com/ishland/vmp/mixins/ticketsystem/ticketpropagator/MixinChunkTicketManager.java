@@ -1,14 +1,11 @@
 package com.ishland.vmp.mixins.ticketsystem.ticketpropagator;
 
 import com.ishland.vmp.mixins.access.IChunkHolder;
-import com.ishland.vmp.mixins.access.IChunkTicket;
+import com.ishland.vmp.mixins.access.IThreadedAnvilChunkStorage;
 import io.papermc.paper.util.misc.Delayed8WayDistancePropagator2D;
 import it.unimi.dsi.fastutil.longs.Long2IntLinkedOpenHashMap;
-import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
-import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayFIFOQueue;
-import it.unimi.dsi.fastutil.objects.ObjectIterator;
 import net.minecraft.server.world.ChunkHolder;
 import net.minecraft.server.world.ChunkTaskPrioritySystem;
 import net.minecraft.server.world.ChunkTicket;
@@ -20,18 +17,17 @@ import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Mutable;
-import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-import java.util.ArrayList;
+import java.util.ConcurrentModificationException;
 import java.util.Set;
 import java.util.concurrent.Executor;
-import java.util.function.Predicate;
 
 @Mixin(ChunkTicketManager.class)
 public abstract class MixinChunkTicketManager {
@@ -51,13 +47,6 @@ public abstract class MixinChunkTicketManager {
     @Shadow protected abstract SortedArraySet<ChunkTicket<?>> getTicketSet(long position);
 
     @Shadow @Final private MessageListener<ChunkTaskPrioritySystem.UnblockingMessage> playerTicketThrottlerUnblocker;
-    @Shadow private long age;
-    @Shadow @Final private Long2ObjectOpenHashMap<SortedArraySet<ChunkTicket<?>>> ticketsByPosition;
-
-    @Shadow
-    protected static int getLevel(SortedArraySet<ChunkTicket<?>> sortedArraySet) {
-        throw new AbstractMethodError();
-    }
 
     @Unique
     protected Long2IntLinkedOpenHashMap ticketLevelUpdates;
@@ -107,33 +96,16 @@ public abstract class MixinChunkTicketManager {
         this.pendingChunkHolderUpdates = new ObjectArrayFIFOQueue<>();
     }
 
-    @Redirect(method = {"purge", "addTicket(JLnet/minecraft/server/world/ChunkTicket;)V", "removeTicket(JLnet/minecraft/server/world/ChunkTicket;)V", "removePersistentTickets"}, at = @At(value = "INVOKE", target = "Lnet/minecraft/server/world/ChunkTicketManager$TicketDistanceLevelPropagator;updateLevel(JIZ)V"), require = 3, expect = 3)
+    @Redirect(method = {"purge", "addTicket(JLnet/minecraft/server/world/ChunkTicket;)V", "removeTicket(JLnet/minecraft/server/world/ChunkTicket;)V", "removePersistentTickets"}, at = @At(value = "INVOKE", target = "Lnet/minecraft/server/world/ChunkTicketManager$TicketDistanceLevelPropagator;updateLevel(JIZ)V"), require = 4, expect = 4)
     private void redirectUpdate(ChunkTicketManager.TicketDistanceLevelPropagator instance, long l, int i, boolean b) {
         this.updateTicketLevel(l, i);
     }
 
-    /**
-     * @author ishland
-     * @reason workaround for lithium compat
-     */
-    @Overwrite
-    public void purge() {
-        ++this.age;
-
-        final Predicate<ChunkTicket<?>> predicate = chunkTicket -> ((IChunkTicket) chunkTicket).invokeIsExpired1(this.age);
-        ObjectIterator<Long2ObjectMap.Entry<SortedArraySet<ChunkTicket<?>>>> objectIterator = this.ticketsByPosition.long2ObjectEntrySet().fastIterator();
-
-        while(objectIterator.hasNext()) {
-            Long2ObjectMap.Entry<SortedArraySet<ChunkTicket<?>>> entry = objectIterator.next();
-            if (entry.getValue().removeIf(predicate)) {
-                this.updateTicketLevel(entry.getLongKey(), getLevel(entry.getValue())); // modified
-            }
-
-            if (entry.getValue().isEmpty()) {
-                objectIterator.remove();
-            }
+    @Inject(method = "tick", at = @At("HEAD"))
+    private void preventAsyncTick(ThreadedAnvilChunkStorage threadedAnvilChunkStorage, CallbackInfoReturnable<Boolean> cir) {
+        if (!((IThreadedAnvilChunkStorage) threadedAnvilChunkStorage).getMainThreadExecutor().isOnThread()) {
+            throw new ConcurrentModificationException("Attempted to tick tickets asynchronously");
         }
-
     }
 
     @Redirect(method = "tick", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/world/ChunkTicketManager$TicketDistanceLevelPropagator;update(I)I"))
